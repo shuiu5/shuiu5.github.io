@@ -147,6 +147,7 @@ button:active{transform:scale(.98);}
 }
 .chip button{color:#059669;font-size:15px;line-height:1;padding:0;font-weight:700;}
 
+/* ---------- 相似词（新布局） ---------- */
 .sim-card{
   border:2px dashed #fbbf24;border-radius:12px;padding:14px 14px 12px;
   margin-bottom:12px;background:#fffbeb;position:relative;
@@ -155,13 +156,29 @@ button:active{transform:scale(.98);}
   content:"相似词";position:absolute;top:-9px;left:12px;background:var(--amber);
   color:#fff;font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;letter-spacing:1px;
 }
-.sim-head{display:flex;align-items:center;gap:10px;margin-top:6px;flex-wrap:wrap;}
-.sim-word{font-size:17px;font-weight:800;color:#92400e;letter-spacing:.3px;}
-.sim-cn{font-size:13px;color:#b45309;}
-.sim-root{
-  margin-top:8px;font-size:12px;color:#a16207;background:#fef3c7;
-  display:inline-block;padding:4px 10px;border-radius:6px;line-height:1.5;
+.sim-head{display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;}
+.sim-root-tag{
+  font-size:12px;font-weight:700;color:#b45309;background:#fef3c7;
+  padding:4px 10px;border-radius:8px;line-height:1.4;
 }
+.sim-items{display:flex;flex-direction:column;gap:6px;margin-top:10px;}
+.sim-item{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  background:#fff;border:1px solid #fde68a;border-radius:8px;padding:9px 12px;
+}
+.sim-item-cn{font-size:13px;color:#b45309;font-weight:600;}
+.sim-item-en{font-size:15px;font-weight:800;color:#92400e;letter-spacing:.3px;}
+
+/* 相似词输入表单的一行 */
+.sim-pair{
+  display:flex;gap:8px;margin-bottom:8px;align-items:center;
+}
+.sim-pair input{font-size:15px;padding:10px 12px;}
+.sim-pair .pair-del{
+  flex-shrink:0;width:38px;height:38px;border-radius:10px;background:#fef2f2;
+  color:#b91c1c;font-size:18px;line-height:1;font-weight:700;
+}
+.sim-pair .pair-del:active{background:#fee2e2;}
 
 .empty{color:#94a3b8;font-size:13px;text-align:center;padding:20px 0;}
 
@@ -299,26 +316,23 @@ button:active{transform:scale(.98);}
       </div>
     </section>
 
-    <!-- 相似词 -->
+    <!-- 相似词（新） -->
     <section id="page-sim" class="page">
       <div class="card">
         <h2 class="card-title">🟠 记录相似词</h2>
         <p class="muted" style="margin:0 0 12px;line-height:1.6;">
-          相似词 = <b>结构/词根相近，但意思不同</b> 的词。
+          相似词 = <b>结构/词根相近，但意思不同</b> 的词。一次可记录多个「中文 ↔ 单词」配对，它们共享同一个词根/结构。
         </p>
         <div class="field">
-          <label>中文意思</label>
-          <input id="simChinese" placeholder="例如：尊重" autocomplete="off">
+          <label>词根 / 结构备注（可选，这组共享）</label>
+          <input id="simRoot" placeholder="例如：-spect = 看" autocomplete="off">
         </div>
         <div class="field">
-          <label>英文单词</label>
-          <input id="simWord" placeholder="例如：respect" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <label>中文 ↔ 英文 配对（至少一对）</label>
+          <div id="simPairs"></div>
+          <button class="btn-ghost" id="btnAddSimPair" type="button" style="width:100%;min-height:44px;margin-top:6px;">＋ 添加一行</button>
         </div>
-        <div class="field">
-          <label>词根 / 结构备注（可选）</label>
-          <input id="simRoot" placeholder="例如：-spect = 看 → respect = 反复看 → 尊重" autocomplete="off">
-        </div>
-        <button class="btn-main" id="btnSaveSim">保存相似词</button>
+        <button class="btn-main" id="btnSaveSim">保存这组相似词</button>
       </div>
 
       <div class="card">
@@ -388,7 +402,7 @@ function isComposing(e){
 }
 
 /* =========================================================
-   存储检测（关键）
+   存储检测
 ========================================================= */
 const STORE_KEY = 'vocab_notebook_v2';
 const THREE_DAYS = 3 * 24 * 60 * 60 * 1000;
@@ -416,6 +430,7 @@ function normalize(d){
   d.sim   = Array.isArray(d.sim)   ? d.sim   : [];
   d.lastReview = d.lastReview || null;
 
+  // 清洗近义词
   d.syn = d.syn.map(g => {
     if (!g || typeof g !== 'object') return null;
     const words = Array.isArray(g.words) ? g.words : [];
@@ -428,6 +443,30 @@ function normalize(d){
         return { id: uid(), word: '' };
       }).filter(w => w.word)
     };
+  }).filter(Boolean);
+
+  // 清洗相似词：兼容旧格式 {id, chinese, word, root} → 新格式 {id, root, items:[{id,chinese,word}]}
+  d.sim = d.sim.map(g => {
+    if (!g || typeof g !== 'object') return null;
+    if (Array.isArray(g.items)){
+      return {
+        id: g.id || uid(),
+        root: g.root || '',
+        items: g.items.map(it => ({
+          id: (it && it.id) || uid(),
+          chinese: (it && it.chinese) || '',
+          word: (it && it.word) || ''
+        })).filter(it => it.word)
+      };
+    }
+    if (g.word){
+      return {
+        id: g.id || uid(),
+        root: g.root || '',
+        items: [{ id: uid(), chinese: g.chinese || '', word: g.word }]
+      };
+    }
+    return null;
   }).filter(Boolean);
 
   return d;
@@ -458,7 +497,7 @@ function saveDB(){
 let DB = loadDB();
 
 /* =========================================================
-   存储警告横幅
+   存储警告
 ========================================================= */
 function renderStorageWarn(){
   const el = $('#storageWarn');
@@ -867,58 +906,119 @@ function deleteSyn(id){
 }
 
 /* =========================================================
-   三、相似词
+   三、相似词（新：一组 = 多个 中文↔单词 配对）
 ========================================================= */
-$('#btnSaveSim').addEventListener('click', () => {
-  const cn = $('#simChinese').value.trim();
-  const w  = $('#simWord').value.trim();
-  const root = $('#simRoot').value.trim();
-  if (!cn || !w) return toast('请填写中文意思和英文单词');
+function addSimPairRow(cn = '', en = ''){
+  const container = $('#simPairs');
+  const row = document.createElement('div');
+  row.className = 'sim-pair';
+  row.innerHTML = `
+    <input class="sim-cn-input" placeholder="中文" value="${esc(cn)}" autocomplete="off">
+    <input class="sim-en-input" placeholder="英文" value="${esc(en)}" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button class="pair-del" type="button" title="删除这一行">×</button>
+  `;
+  row.querySelector('.pair-del').onclick = () => {
+    if (container.children.length > 1) row.remove();
+    else toast('至少保留一行');
+  };
+  container.appendChild(row);
+  return row;
+}
 
-  DB.sim.push({ id: uid(), chinese: cn, word: w, root });
+function renderSimPairs(){
+  const container = $('#simPairs');
+  container.innerHTML = '';
+  addSimPairRow(); // 默认一行
+}
+
+$('#btnAddSimPair').addEventListener('click', () => {
+  addSimPairRow();
+  const all = $$('#simPairs .sim-cn-input');
+  if (all.length) all[all.length - 1].focus();
+});
+
+$('#btnSaveSim').addEventListener('click', () => {
+  const root = $('#simRoot').value.trim();
+
+  const pairs = [];
+  $$('#simPairs .sim-pair').forEach(row => {
+    const cn = row.querySelector('.sim-cn-input').value.trim();
+    const en = row.querySelector('.sim-en-input').value.trim();
+    if (cn && en) pairs.push({ id: uid(), chinese: cn, word: en });
+  });
+
+  if (!pairs.length) return toast('请至少填写一组完整的中文和英文');
+
+  DB.sim.push({ id: uid(), root, items: pairs });
   renderSim();
 
-  $('#simChinese').value = '';
-  $('#simWord').value = '';
+  // 清空表单
   $('#simRoot').value = '';
+  renderSimPairs();
 
   const res = saveDB();
-  if (res.ok) toast('相似词已保存 ✓');
+  if (res.ok) toast(`已保存 ✓（${pairs.length} 对词）`);
   else {
     toast('已保存到页面，但本地存储不可用，刷新后会丢失！');
     renderStorageWarn();
   }
 });
 
-['simChinese','simWord','simRoot'].forEach(id => {
-  $('#' + id).addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !isComposing(e)){ e.preventDefault(); $('#btnSaveSim').click(); }
-  });
+// 支持在输入框里按 Enter 快速添加下一行
+$('#simPairs').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || isComposing(e)) return;
+  const row = e.target.closest('.sim-pair');
+  if (!row) return;
+  e.preventDefault();
+  // 在最后一行按 Enter 则新增一行并聚焦；否则跳到下一行
+  const allRows = $$('#simPairs .sim-pair');
+  const idx = allRows.indexOf(row);
+  if (idx === allRows.length - 1){
+    // 最后一行：如果中文和英文都填了就新增下一行
+    const cn = row.querySelector('.sim-cn-input').value.trim();
+    const en = row.querySelector('.sim-en-input').value.trim();
+    if (cn && en){
+      const newRow = addSimPairRow();
+      newRow.querySelector('.sim-cn-input').focus();
+    }
+  } else {
+    // 否则跳到下一行的中文输入框
+    allRows[idx + 1].querySelector('.sim-cn-input').focus();
+  }
 });
 
 function renderSim(){
   const el = $('#simList');
   const sim = Array.isArray(DB.sim) ? DB.sim : [];
-  $('#simCount').textContent = sim.length ? `共 ${sim.length} 个` : '';
+  const totalItems = sim.reduce((n, g) => n + (Array.isArray(g.items) ? g.items.length : 0), 0);
+  $('#simCount').textContent = sim.length ? `共 ${sim.length} 组 · ${totalItems} 对` : '';
   if (!sim.length){
     el.innerHTML = '<p class="empty">还没有相似词</p>';
     return;
   }
-  el.innerHTML = sim.map(it => `
-    <div class="sim-card">
-      <div class="sim-head">
-        <span class="sim-word">${esc(it.word)}</span>
-        <span class="sim-cn">${esc(it.chinese)}</span>
-        <button class="btn-del" style="margin-left:auto;" onclick="deleteSim('${it.id}')">删除</button>
+  el.innerHTML = sim.map(g => {
+    const items = Array.isArray(g.items) ? g.items : [];
+    const itemsHtml = items.map(it => `
+      <div class="sim-item">
+        <span class="sim-item-cn">${esc(it.chinese)}</span>
+        <span class="sim-item-en">${esc(it.word)}</span>
       </div>
-      ${it.root ? `<div class="sim-root">🧩 ${esc(it.root)}</div>` : ''}
-    </div>
-  `).join('');
+    `).join('');
+    return `
+      <div class="sim-card">
+        <div class="sim-head">
+          <span class="sim-root-tag">${g.root ? '🧩 ' + esc(g.root) : '相似词组'}</span>
+          <button class="btn-del" style="margin-left:auto;" onclick="deleteSim('${g.id}')">删除</button>
+        </div>
+        <div class="sim-items">${itemsHtml || '<span class="muted">（无条目）</span>'}</div>
+      </div>
+    `;
+  }).join('');
 }
 
 function deleteSim(id){
-  if (!confirm('确定删除这个相似词吗？')) return;
-  DB.sim = DB.sim.filter(i => i.id !== id);
+  if (!confirm('确定删除这整组相似词吗？')) return;
+  DB.sim = DB.sim.filter(g => g.id !== id);
   renderSim();
   saveDB();
 }
@@ -977,23 +1077,37 @@ function makeSynQuestion(group, allGroups){
   };
 }
 
-function makeSimQuestion(item, allItems){
-  const pool = allItems.filter(i => i.id !== item.id);
-  if (!pool.length) return null;
-  const scored = pool
-    .map(i => ({ word:i.word, s: commonPrefixLen(item.word, i.word) }))
-    .sort((a,b) => b.s - a.s);
-  const top = scored.slice(0, Math.min(8, scored.length)).map(x => x.word);
-  let distract = sampleUnique(top, 3, [item.word]);
-  if (distract.length < 3) distract = sampleUnique(pool.map(i => i.word), 3, [item.word]);
-  const options = shuffle([item.word, ...distract]);
+/* 相似词出题：给中文，选对应单词
+   优先从同组其他词取干扰项（词根相同、拼写最像），不足再从其他组取 */
+function makeSimQuestion(group, allGroups, targetItem){
+  const items = Array.isArray(group.items) ? group.items : [];
+  if (!items.length) return null;
+  const target = targetItem || pick(items);
+  if (!target || !target.word || !target.chinese) return null;
+
+  const sameGroup = items
+    .filter(it => it.id !== target.id && it.word)
+    .map(it => it.word);
+  let distract = sampleUnique(sameGroup, 3, [target.word]);
+
+  if (distract.length < 3){
+    const otherPool = (allGroups || [])
+      .filter(g => g.id !== group.id)
+      .flatMap(g => (Array.isArray(g.items) ? g.items : []).map(it => it.word))
+      .filter(Boolean);
+    const more = sampleUnique(otherPool, 3 - distract.length, [target.word, ...distract]);
+    distract = distract.concat(more);
+  }
+
+  const options = shuffle([target.word, ...distract]);
   if (options.length < 2) return null;
+
   return {
     type:'sim',
     tip:'根据中文意思，选出对应的单词',
-    prompt: item.chinese,
+    prompt: target.chinese,
     options,
-    answer: item.word
+    answer: target.word
   };
 }
 
@@ -1003,18 +1117,27 @@ $('#btnStartReview').addEventListener('click', startReview);
 
 function startReview(){
   const qs = [];
+
+  // 近义词：每个 >=2 词的组出一题
   (DB.syn || []).filter(g => (Array.isArray(g.words) ? g.words.length : 0) >= 2).forEach(g => {
     const q = makeSynQuestion(g, DB.syn);
     if (q) qs.push(q);
   });
-  (DB.sim || []).forEach(it => {
-    const q = makeSimQuestion(it, DB.sim);
-    if (q) qs.push(q);
+
+  // 相似词：每个条目出一题
+  (DB.sim || []).forEach(g => {
+    const items = Array.isArray(g.items) ? g.items : [];
+    items.forEach(it => {
+      const q = makeSimQuestion(g, DB.sim, it);
+      if (q) qs.push(q);
+    });
   });
+
   if (!qs.length){
     toast('素材不足：近义词每组至少 2 个词，相似词至少 2 个条目');
     return;
   }
+
   const questions = shuffle(qs).slice(0, 12);
   quiz = { questions, index:0, score:0, answered:false };
   renderQuestion();
@@ -1104,6 +1227,7 @@ function renderAll(){
   renderSynChips();
   renderSyn();
   renderSim();
+  renderSimPairs();
   renderReviewStatus();
 }
 
